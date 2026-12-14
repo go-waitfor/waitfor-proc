@@ -3,69 +3,51 @@ package proc_test
 import (
 	"context"
 	"net/url"
+	"os"
 	"testing"
-	"time"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/mitchellh/go-ps"
+	"github.com/stretchr/testify/require"
 
-	"github.com/go-waitfor/waitfor"
-	"github.com/go-waitfor/waitfor-proc"
+	"github.com/go-waitfor/waitfor-proc/v2"
+	"github.com/go-waitfor/waitfor/v2"
 )
 
-func TestProcess_Use(t *testing.T) {
-	cmd, err := NewTestCommand()
+func TestUse(t *testing.T) {
+	runner, err := waitfor.New(proc.Use())
+	require.NoError(t, err)
+	require.Equal(t, []string{"proc"}, runner.Resources().List())
 
-	assert.NoError(t, err)
+	// The test process stays alive throughout the check. Use the name the OS
+	// reports because executable names can be truncated or include .exe.
+	current, err := ps.FindProcess(os.Getpid())
+	require.NoError(t, err)
+	require.NotNil(t, current)
+	require.NotEmpty(t, current.Executable())
 
-	defer cmd.Kill()
-
-	uStr := "proc://" + cmd.Name()
-	w := waitfor.New(proc.Use())
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	err = w.Test(ctx, []string{uStr})
-
-	assert.NoError(t, err)
+	location := "proc://" + current.Executable()
+	require.NoError(t, runner.Test(t.Context(), []string{location}, waitfor.WithAttempts(1)))
 }
 
-func TestProcess_Test(t *testing.T) {
-	cmd, err := NewTestCommand()
-
-	assert.NoError(t, err)
-
-	defer cmd.Kill()
-
-	procUrl, err := url.Parse("proc://" + cmd.Name())
-
-	assert.NoError(t, err)
-
-	r, err := proc.New(procUrl)
-
-	assert.NoError(t, err)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	err = r.Test(ctx)
-
-	assert.NoError(t, err)
+func TestNewNilURL(t *testing.T) {
+	resource, err := proc.New(nil)
+	require.Nil(t, resource)
+	require.ErrorIs(t, err, waitfor.ErrInvalidArgument)
 }
 
-func TestProcess_Test_Fail(t *testing.T) {
-	procUrl, err := url.Parse("proc://foo")
+func TestProcessMissing(t *testing.T) {
+	runner, err := waitfor.New(proc.Use())
+	require.NoError(t, err)
+	err = runner.Test(t.Context(), []string{"proc://waitfor-missing-test-process"}, waitfor.WithAttempts(1))
+	require.ErrorIs(t, err, waitfor.ErrWait)
+	require.ErrorContains(t, err, "process not found: waitfor-missing-test-process")
+}
 
-	assert.NoError(t, err)
+func TestProcessCanceled(t *testing.T) {
+	resource, err := proc.New(&url.URL{Scheme: "proc", Host: "test"})
+	require.NoError(t, err)
 
-	r, err := proc.New(procUrl)
-
-	assert.NoError(t, err)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	err = r.Test(ctx)
-
-	assert.Error(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, resource.Test(ctx), context.Canceled)
 }
