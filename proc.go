@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/url"
 
-	"github.com/go-waitfor/waitfor"
+	"github.com/go-waitfor/waitfor/v2"
 
 	"github.com/mitchellh/go-ps"
 )
